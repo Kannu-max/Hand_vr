@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Hand Tracking</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  video { display: none; }
+  canvas { width: 100vw; height: 100vh; object-fit: cover; display: block; }
+  #msg { position: fixed; top: 10px; left: 10px; right: 10px; color: #0f0; font: 16px sans-serif; z-index: 5; }
+</style>
+</head>
+<body>
+<div id="msg">Camera shuru ho raha hai...</div>
+<video id="video" playsinline></video>
+<canvas id="canvas"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const msg = document.getElementById('msg');
+
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function onResults(results) {
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+
+  ctx.save();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+  let text = 'Haath dikhaiye';
+
+  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+    for (const lm of results.multiHandLandmarks) {
+      drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#00ffcc', lineWidth: 3 });
+      drawLandmarks(ctx, lm, { color: '#ff0066', radius: 4 });
+
+      // pinch = thumb tip (4) and index tip (8) close together
+      const pinch = dist(lm[4], lm[8]);
+      text = pinch < 0.05 ? 'PINCH (click)' : 'Haath mil gaya';
+    }
+  }
+
+  msg.textContent = text;
+  ctx.restore();
+}
+
+const hands = new Hands({
+  locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+hands.setOptions({
+  maxNumHands: 2,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
+});
+hands.onResults(onResults);
+
+const camera = new Camera(video, {
+  onFrame: async () => { await hands.send({ image: video }); },
+  width: 640,
+  height: 480,
+  facingMode: 'user'
+});
+camera.start().catch(err => { msg.textContent = 'Camera error: ' + err; });
+</script>
+</body>
+</html>
