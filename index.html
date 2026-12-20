@@ -3,18 +3,25 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hand Tracking</title>
+<title>Hand VR</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   video { display: none; }
-  canvas { width: 100vw; height: 100vh; object-fit: cover; display: block; }
-  #msg { position: fixed; top: 10px; left: 10px; right: 10px; color: #0f0; font: 16px sans-serif; z-index: 5; }
+  #stage { display: flex; width: 100vw; height: 100vh; }
+  .eye { flex: 1; width: 50%; height: 100%; }
+  .eye canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #msg { position: fixed; top: 8px; left: 0; right: 0; text-align: center; color: #0f0; font: 18px sans-serif; z-index: 5; }
+  #vrBtn { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 10px 18px; font-size: 16px; border-radius: 8px; border: none; background: #00ffcc; }
 </style>
 </head>
 <body>
 <div id="msg">Camera shuru ho raha hai...</div>
+<button id="vrBtn">VR mode</button>
 <video id="video" playsinline></video>
-<canvas id="canvas"></canvas>
+<div id="stage">
+  <div class="eye"><canvas id="left"></canvas></div>
+  <div class="eye" id="rightEye"><canvas id="right"></canvas></div>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
@@ -22,37 +29,56 @@
 
 <script>
 const video = document.getElementById('video');
-const canvas = document.getElementById('canvas');
-const ctx = canvas.getContext('2d');
+const left = document.getElementById('left');
+const right = document.getElementById('right');
+const lctx = left.getContext('2d');
+const rctx = right.getContext('2d');
 const msg = document.getElementById('msg');
+const rightEye = document.getElementById('rightEye');
+const vrBtn = document.getElementById('vrBtn');
+
+let vr = false;
+vrBtn.onclick = () => {
+  vr = !vr;
+  rightEye.style.display = vr ? 'block' : 'none';
+  vrBtn.textContent = vr ? 'Normal mode' : 'VR mode';
+  if (vr && document.documentElement.requestFullscreen) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  }
+};
+rightEye.style.display = 'none';
 
 function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function onResults(results) {
+function drawEye(ctx, canvas, results) {
   canvas.width = video.videoWidth || 640;
   canvas.height = video.videoHeight || 480;
-
   ctx.save();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
-
-  let text = 'Haath dikhaiye';
-
-  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+  if (results.multiHandLandmarks) {
     for (const lm of results.multiHandLandmarks) {
       drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#00ffcc', lineWidth: 3 });
       drawLandmarks(ctx, lm, { color: '#ff0066', radius: 4 });
-
-      // pinch = thumb tip (4) and index tip (8) close together
-      const pinch = dist(lm[4], lm[8]);
-      text = pinch < 0.05 ? 'PINCH (click)' : 'Haath mil gaya';
     }
   }
-
-  msg.textContent = text;
   ctx.restore();
+}
+
+function onResults(results) {
+  drawEye(lctx, left, results);
+  if (vr) drawEye(rctx, right, results);
+
+  let text = 'Haath dikhaiye';
+  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+    text = 'Haath mil gaya';
+    for (const lm of results.multiHandLandmarks) {
+      if (dist(lm[4], lm[8]) < 0.05) text = 'PINCH (click)';
+    }
+  }
+  msg.textContent = text;
 }
 
 const hands = new Hands({
@@ -70,7 +96,7 @@ const camera = new Camera(video, {
   onFrame: async () => { await hands.send({ image: video }); },
   width: 640,
   height: 480,
-  facingMode: 'user'
+  facingMode: 'environment'
 });
 camera.start().catch(err => { msg.textContent = 'Camera error: ' + err; });
 </script>
