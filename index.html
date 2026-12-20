@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hand VR Calculator</title>
+<title>Hand VR Panels</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   video { display: none; }
   #stage { display: flex; width: 100vw; height: 100vh; }
   .eye { flex: 1; width: 50%; height: 100%; }
   .eye canvas { width: 100%; height: 100%; display: block; }
-  #vrBtn { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 8px 16px; font-size: 15px; border-radius: 8px; border: none; background: #00ffcc; }
+  #vrBtn { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 8px 16px; font-size: 15px; border-radius: 8px; border: none; background: #87ceeb; }
 </style>
 </head>
 <body>
@@ -45,7 +45,25 @@ vrBtn.onclick = () => {
   }
 };
 
-// ---------- calculator ----------
+const SKY = '#87ceeb';
+const LIGHTGREEN = '#b6ffb6';
+const HOLD_MS = 2000;
+
+// ---------- smoothing ----------
+let smoothTip = null;
+function smoothPoint(prev, next, a) {
+  if (!prev) return { x: next.x, y: next.y };
+  return { x: prev.x + (next.x - prev.x) * a, y: prev.y + (next.y - prev.y) * a };
+}
+let smoothPinch = null;
+
+// ---------- panels ----------
+// positions are fractions of the screen, 0 to 1
+const panels = [
+  { id: 'calc',  x: 0.30, y: 0.50, w: 0.26, h: 0.62, scale: 1 },
+  { id: 'clock', x: 0.72, y: 0.28, w: 0.26, h: 0.26, scale: 1 }
+];
+
 const keys = [
   ['C', '(', ')', '/'],
   ['7', '8', '9', '*'],
@@ -55,8 +73,6 @@ const keys = [
 ];
 let expr = '';
 let shown = '0';
-
-const HOLD_MS = 2000;
 let hoverKey = null;
 let hoverStart = 0;
 let lastPressed = '';
@@ -79,90 +95,124 @@ function press(k) {
   shown = expr;
 }
 
-function layout(w, h) {
-  const pw = Math.min(w * 0.5, h * 0.75);
-  const ph = pw * 1.25;
-  const px = w * 0.5 - pw / 2;
-  const py = h * 0.5 - ph / 2;
-  const dispH = ph * 0.18;
-  const pad = pw * 0.04;
-  const gx = px + pad;
-  const gy = py + dispH + pad * 2;
-  const bw = (pw - pad * 5) / 4;
-  const bh = (ph - dispH - pad * 7) / 5;
-  return { px, py, pw, ph, dispH, pad, gx, gy, bw, bh };
+function panelRect(p, W, H) {
+  const w = p.w * W * p.scale;
+  const h = p.h * H * p.scale;
+  return { x: p.x * W - w / 2, y: p.y * H - h / 2, w: w, h: h };
 }
 
-function keyRect(L, r, c) {
-  return {
-    x: L.gx + c * (L.bw + L.pad),
-    y: L.gy + r * (L.bh + L.pad),
-    w: L.bw, h: L.bh
-  };
-}
-
-function drawCalc(ctx, w, h, tip) {
-  const L = layout(w, h);
+function drawCalc(ctx, R) {
   ctx.fillStyle = 'rgba(20,20,30,0.78)';
-  ctx.fillRect(L.px, L.py, L.pw, L.ph);
-  ctx.strokeStyle = '#00ffcc';
+  ctx.fillRect(R.x, R.y, R.w, R.h);
+  ctx.strokeStyle = SKY;
   ctx.lineWidth = 2;
-  ctx.strokeRect(L.px, L.py, L.pw, L.ph);
+  ctx.strokeRect(R.x, R.y, R.w, R.h);
 
+  const pad = R.w * 0.04;
+  const dispH = R.h * 0.16;
   ctx.fillStyle = '#000';
-  ctx.fillRect(L.px + L.pad, L.py + L.pad, L.pw - L.pad * 2, L.dispH);
-  ctx.fillStyle = '#0f0';
-  ctx.font = (L.dispH * 0.5) + 'px sans-serif';
+  ctx.fillRect(R.x + pad, R.y + pad, R.w - pad * 2, dispH);
+  ctx.fillStyle = LIGHTGREEN;
+  ctx.font = (dispH * 0.5) + 'px sans-serif';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText(shown.slice(-12), L.px + L.pw - L.pad * 2, L.py + L.pad + L.dispH / 2);
+  ctx.fillText(shown.slice(-12), R.x + R.w - pad * 2, R.y + pad + dispH / 2);
 
-  for (let r = 0; r < keys.length; r++) {
+  const gy = R.y + dispH + pad * 2;
+  const bw = (R.w - pad * 5) / 4;
+  const bh = (R.h - dispH - pad * 8) / 5;
+  for (let r = 0; r < 5; r++) {
     for (let c = 0; c < 4; c++) {
       const k = keys[r][c];
-      const R = keyRect(L, r, c);
+      const kx = R.x + pad + c * (bw + pad);
+      const ky = gy + r * (bh + pad);
       const isHover = hoverKey === k;
-      const justPressed = lastPressed === k && Date.now() - lastPressedAt < 300;
-      ctx.fillStyle = justPressed ? '#00ffcc' : (isHover ? 'rgba(0,255,204,0.35)' : 'rgba(255,255,255,0.15)');
-      ctx.fillRect(R.x, R.y, R.w, R.h);
+      const just = lastPressed === k && Date.now() - lastPressedAt < 300;
+      ctx.fillStyle = just ? SKY : (isHover ? 'rgba(135,206,235,0.35)' : 'rgba(255,255,255,0.15)');
+      ctx.fillRect(kx, ky, bw, bh);
       ctx.fillStyle = '#fff';
-      ctx.font = (R.h * 0.4) + 'px sans-serif';
+      ctx.font = (bh * 0.4) + 'px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(k, R.x + R.w / 2, R.y + R.h / 2);
+      ctx.fillText(k, kx + bw / 2, ky + bh / 2);
       if (isHover) {
-        const p = Math.min(1, (Date.now() - hoverStart) / HOLD_MS);
-        ctx.strokeStyle = '#00ffcc';
+        const pr = Math.min(1, (Date.now() - hoverStart) / HOLD_MS);
+        ctx.strokeStyle = LIGHTGREEN;
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(R.x + R.w / 2, R.y + R.h / 2, Math.min(R.w, R.h) * 0.45, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+        ctx.arc(kx + bw / 2, ky + bh / 2, Math.min(bw, bh) * 0.45, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2);
         ctx.stroke();
       }
     }
   }
-
-  if (tip) {
-    ctx.fillStyle = '#ff0066';
-    ctx.beginPath();
-    ctx.arc(tip.x, tip.y, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
 }
 
-function updateHover(tip, w, h) {
-  const L = layout(w, h);
-  let found = null;
-  if (tip) {
-    for (let r = 0; r < keys.length; r++) {
-      for (let c = 0; c < 4; c++) {
-        const R = keyRect(L, r, c);
-        if (tip.x >= R.x && tip.x <= R.x + R.w && tip.y >= R.y && tip.y <= R.y + R.h) {
-          found = keys[r][c];
+function keyAt(R, pt) {
+  const pad = R.w * 0.04;
+  const dispH = R.h * 0.16;
+  const gy = R.y + dispH + pad * 2;
+  const bw = (R.w - pad * 5) / 4;
+  const bh = (R.h - dispH - pad * 8) / 5;
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 4; c++) {
+      const kx = R.x + pad + c * (bw + pad);
+      const ky = gy + r * (bh + pad);
+      if (pt.x >= kx && pt.x <= kx + bw && pt.y >= ky && pt.y <= ky + bh) return keys[r][c];
+    }
+  }
+  return null;
+}
+
+function drawClock(ctx, R) {
+  ctx.fillStyle = 'rgba(20,20,30,0.78)';
+  ctx.fillRect(R.x, R.y, R.w, R.h);
+  ctx.strokeStyle = SKY;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(R.x, R.y, R.w, R.h);
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  ctx.fillStyle = LIGHTGREEN;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = (R.h * 0.34) + 'px sans-serif';
+  ctx.fillText(hh + ':' + mm, R.x + R.w / 2, R.y + R.h * 0.42);
+  ctx.fillStyle = '#fff';
+  ctx.font = (R.h * 0.18) + 'px sans-serif';
+  ctx.fillText(ss, R.x + R.w / 2, R.y + R.h * 0.76);
+}
+
+// ---------- grab ----------
+let grabbed = null;
+let grabOffset = { x: 0, y: 0 };
+
+function handleGrab(pinching, pt, W, H) {
+  if (pinching && pt) {
+    if (!grabbed) {
+      for (let i = panels.length - 1; i >= 0; i--) {
+        const R = panelRect(panels[i], W, H);
+        if (pt.x >= R.x && pt.x <= R.x + R.w && pt.y >= R.y && pt.y <= R.y + R.h) {
+          grabbed = panels[i];
+          grabOffset = { x: grabbed.x - pt.x / W, y: grabbed.y - pt.y / H };
+          break;
         }
       }
     }
+    if (grabbed) {
+      grabbed.x = pt.x / W + grabOffset.x;
+      grabbed.y = pt.y / H + grabOffset.y;
+    }
+  } else {
+    grabbed = null;
+  }
+}
+
+function updateHover(pt, W, H) {
+  let found = null;
+  if (pt && !grabbed) {
+    const calc = panels[0];
+    const R = panelRect(calc, W, H);
+    found = keyAt(R, pt);
   }
   if (found !== hoverKey) {
     hoverKey = found;
@@ -177,16 +227,35 @@ function updateHover(tip, w, h) {
 
 // ---------- drawing ----------
 function drawEye(ctx, canvas, results, tip) {
+  const W = canvas.width, H = canvas.height;
   ctx.save();
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(results.image, 0, 0, W, H);
   if (results.multiHandLandmarks) {
     for (const lm of results.multiHandLandmarks) {
-      drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#00ffcc', lineWidth: 2 });
-      drawLandmarks(ctx, lm, { color: '#ffffff', radius: 2 });
+      drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: SKY, lineWidth: 2 });
+      drawLandmarks(ctx, lm, { color: LIGHTGREEN, radius: 3 });
     }
   }
-  drawCalc(ctx, canvas.width, canvas.height, tip);
+  for (const p of panels) {
+    const R = panelRect(p, W, H);
+    if (p.id === 'calc') drawCalc(ctx, R);
+    if (p.id === 'clock') drawClock(ctx, R);
+    if (grabbed === p) {
+      ctx.strokeStyle = LIGHTGREEN;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(R.x, R.y, R.w, R.h);
+    }
+  }
+  if (tip) {
+    ctx.fillStyle = LIGHTGREEN;
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -196,16 +265,26 @@ function onResults(results) {
   left.width = cw; left.height = ch;
   if (vr) { right.width = cw; right.height = ch; }
 
-  // pointing finger = index tip (8) of the first hand
-  let tip = null;
+  let rawTip = null;
+  let pinching = false;
   if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-    const p = results.multiHandLandmarks[0][8];
-    tip = { x: p.x * cw, y: p.y * ch };
+    const lm = results.multiHandLandmarks[0];
+    rawTip = { x: lm[8].x * cw, y: lm[8].y * ch };
+    const pd = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+    smoothPinch = smoothPinch === null ? pd : smoothPinch + (pd - smoothPinch) * 0.5;
+    pinching = smoothPinch < 0.05;
+  } else {
+    smoothPinch = null;
   }
-  updateHover(tip, cw, ch);
 
-  drawEye(lctx, left, results, tip);
-  if (vr) drawEye(rctx, right, results, tip);
+  if (rawTip) smoothTip = smoothPoint(smoothTip, rawTip, 0.25);
+  else smoothTip = null;
+
+  handleGrab(pinching, smoothTip, cw, ch);
+  updateHover(smoothTip, cw, ch);
+
+  drawEye(lctx, left, results, smoothTip);
+  if (vr) drawEye(rctx, right, results, smoothTip);
 }
 
 const hands = new Hands({
