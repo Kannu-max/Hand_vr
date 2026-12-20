@@ -3,19 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hand VR</title>
+<title>Hand VR Calculator</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   video { display: none; }
   #stage { display: flex; width: 100vw; height: 100vh; }
   .eye { flex: 1; width: 50%; height: 100%; }
-  .eye canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #msg { position: fixed; top: 8px; left: 0; right: 0; text-align: center; color: #0f0; font: 18px sans-serif; z-index: 5; }
-  #vrBtn { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 10px 18px; font-size: 16px; border-radius: 8px; border: none; background: #00ffcc; }
+  .eye canvas { width: 100%; height: 100%; display: block; }
+  #vrBtn { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 8px 16px; font-size: 15px; border-radius: 8px; border: none; background: #00ffcc; }
 </style>
 </head>
 <body>
-<div id="msg">Camera shuru ho raha hai...</div>
 <button id="vrBtn">VR mode</button>
 <video id="video" playsinline></video>
 <div id="stage">
@@ -33,11 +31,11 @@ const left = document.getElementById('left');
 const right = document.getElementById('right');
 const lctx = left.getContext('2d');
 const rctx = right.getContext('2d');
-const msg = document.getElementById('msg');
 const rightEye = document.getElementById('rightEye');
 const vrBtn = document.getElementById('vrBtn');
 
 let vr = false;
+rightEye.style.display = 'none';
 vrBtn.onclick = () => {
   vr = !vr;
   rightEye.style.display = vr ? 'block' : 'none';
@@ -46,46 +44,175 @@ vrBtn.onclick = () => {
     document.documentElement.requestFullscreen().catch(() => {});
   }
 };
-rightEye.style.display = 'none';
 
-function dist(a, b) {
-  return Math.hypot(a.x - b.x, a.y - b.y);
+// ---------- calculator ----------
+const keys = [
+  ['C', '(', ')', '/'],
+  ['7', '8', '9', '*'],
+  ['4', '5', '6', '-'],
+  ['1', '2', '3', '+'],
+  ['0', '.', 'DEL', '=']
+];
+let expr = '';
+let shown = '0';
+
+const HOLD_MS = 2000;
+let hoverKey = null;
+let hoverStart = 0;
+let lastPressed = '';
+let lastPressedAt = 0;
+
+function press(k) {
+  if (k === 'C') { expr = ''; shown = '0'; return; }
+  if (k === 'DEL') { expr = expr.slice(0, -1); shown = expr || '0'; return; }
+  if (k === '=') {
+    try {
+      if (/^[0-9+\-*/().\s]+$/.test(expr) && expr.length > 0) {
+        const v = Function('return (' + expr + ')')();
+        shown = String(Math.round(v * 1e8) / 1e8);
+        expr = shown;
+      }
+    } catch (e) { shown = 'Error'; expr = ''; }
+    return;
+  }
+  expr += k;
+  shown = expr;
 }
 
-function drawEye(ctx, canvas, results) {
-  canvas.width = video.videoWidth || 640;
-  canvas.height = video.videoHeight || 480;
+function layout(w, h) {
+  const pw = Math.min(w * 0.5, h * 0.75);
+  const ph = pw * 1.25;
+  const px = w * 0.5 - pw / 2;
+  const py = h * 0.5 - ph / 2;
+  const dispH = ph * 0.18;
+  const pad = pw * 0.04;
+  const gx = px + pad;
+  const gy = py + dispH + pad * 2;
+  const bw = (pw - pad * 5) / 4;
+  const bh = (ph - dispH - pad * 7) / 5;
+  return { px, py, pw, ph, dispH, pad, gx, gy, bw, bh };
+}
+
+function keyRect(L, r, c) {
+  return {
+    x: L.gx + c * (L.bw + L.pad),
+    y: L.gy + r * (L.bh + L.pad),
+    w: L.bw, h: L.bh
+  };
+}
+
+function drawCalc(ctx, w, h, tip) {
+  const L = layout(w, h);
+  ctx.fillStyle = 'rgba(20,20,30,0.78)';
+  ctx.fillRect(L.px, L.py, L.pw, L.ph);
+  ctx.strokeStyle = '#00ffcc';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(L.px, L.py, L.pw, L.ph);
+
+  ctx.fillStyle = '#000';
+  ctx.fillRect(L.px + L.pad, L.py + L.pad, L.pw - L.pad * 2, L.dispH);
+  ctx.fillStyle = '#0f0';
+  ctx.font = (L.dispH * 0.5) + 'px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(shown.slice(-12), L.px + L.pw - L.pad * 2, L.py + L.pad + L.dispH / 2);
+
+  for (let r = 0; r < keys.length; r++) {
+    for (let c = 0; c < 4; c++) {
+      const k = keys[r][c];
+      const R = keyRect(L, r, c);
+      const isHover = hoverKey === k;
+      const justPressed = lastPressed === k && Date.now() - lastPressedAt < 300;
+      ctx.fillStyle = justPressed ? '#00ffcc' : (isHover ? 'rgba(0,255,204,0.35)' : 'rgba(255,255,255,0.15)');
+      ctx.fillRect(R.x, R.y, R.w, R.h);
+      ctx.fillStyle = '#fff';
+      ctx.font = (R.h * 0.4) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(k, R.x + R.w / 2, R.y + R.h / 2);
+      if (isHover) {
+        const p = Math.min(1, (Date.now() - hoverStart) / HOLD_MS);
+        ctx.strokeStyle = '#00ffcc';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(R.x + R.w / 2, R.y + R.h / 2, Math.min(R.w, R.h) * 0.45, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  if (tip) {
+    ctx.fillStyle = '#ff0066';
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+function updateHover(tip, w, h) {
+  const L = layout(w, h);
+  let found = null;
+  if (tip) {
+    for (let r = 0; r < keys.length; r++) {
+      for (let c = 0; c < 4; c++) {
+        const R = keyRect(L, r, c);
+        if (tip.x >= R.x && tip.x <= R.x + R.w && tip.y >= R.y && tip.y <= R.y + R.h) {
+          found = keys[r][c];
+        }
+      }
+    }
+  }
+  if (found !== hoverKey) {
+    hoverKey = found;
+    hoverStart = Date.now();
+  } else if (hoverKey && Date.now() - hoverStart >= HOLD_MS) {
+    press(hoverKey);
+    lastPressed = hoverKey;
+    lastPressedAt = Date.now();
+    hoverStart = Date.now();
+  }
+}
+
+// ---------- drawing ----------
+function drawEye(ctx, canvas, results, tip) {
   ctx.save();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
   if (results.multiHandLandmarks) {
     for (const lm of results.multiHandLandmarks) {
-      drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#00ffcc', lineWidth: 3 });
-      drawLandmarks(ctx, lm, { color: '#ff0066', radius: 4 });
+      drawConnectors(ctx, lm, HAND_CONNECTIONS, { color: '#00ffcc', lineWidth: 2 });
+      drawLandmarks(ctx, lm, { color: '#ffffff', radius: 2 });
     }
   }
+  drawCalc(ctx, canvas.width, canvas.height, tip);
   ctx.restore();
 }
 
 function onResults(results) {
-  drawEye(lctx, left, results);
-  if (vr) drawEye(rctx, right, results);
+  const cw = left.clientWidth || 640;
+  const ch = left.clientHeight || 480;
+  left.width = cw; left.height = ch;
+  if (vr) { right.width = cw; right.height = ch; }
 
-  let text = 'Haath dikhaiye';
+  // pointing finger = index tip (8) of the first hand
+  let tip = null;
   if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-    text = 'Haath mil gaya';
-    for (const lm of results.multiHandLandmarks) {
-      if (dist(lm[4], lm[8]) < 0.05) text = 'PINCH (click)';
-    }
+    const p = results.multiHandLandmarks[0][8];
+    tip = { x: p.x * cw, y: p.y * ch };
   }
-  msg.textContent = text;
+  updateHover(tip, cw, ch);
+
+  drawEye(lctx, left, results, tip);
+  if (vr) drawEye(rctx, right, results, tip);
 }
 
 const hands = new Hands({
   locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
 });
 hands.setOptions({
-  maxNumHands: 2,
+  maxNumHands: 1,
   modelComplexity: 1,
   minDetectionConfidence: 0.6,
   minTrackingConfidence: 0.6
@@ -98,7 +225,7 @@ const camera = new Camera(video, {
   height: 480,
   facingMode: 'environment'
 });
-camera.start().catch(err => { msg.textContent = 'Camera error: ' + err; });
+camera.start();
 </script>
 </body>
 </html>
