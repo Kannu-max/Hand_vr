@@ -47,40 +47,48 @@ vrBtn.onclick = () => {
 
 const SKY = '#87ceeb';
 const LIGHTGREEN = '#b6ffb6';
+const CLOCKGREEN = '#00e000';
 const HOLD_MS = 2000;
 
-// ---------- smoothing ----------
-let smoothTip = null;
-function smoothPoint(prev, next, a) {
-  if (!prev) return { x: next.x, y: next.y };
-  return { x: prev.x + (next.x - prev.x) * a, y: prev.y + (next.y - prev.y) * a };
-}
-let smoothPinch = null;
+// ---------- smoothing: higher number = dot follows the finger more closely ----------
+const SMOOTH = 0.75;
+
+// ---------- hand state: up to two hands, matched by position ----------
+const hs = [
+  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0, seen: false },
+  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0, seen: false }
+];
 
 // ---------- panels ----------
-// positions are fractions of the screen, 0 to 1
 const panels = [
-  { id: 'calc',  x: 0.30, y: 0.50, w: 0.26, h: 0.62, scale: 1 },
-  { id: 'clock', x: 0.72, y: 0.28, w: 0.26, h: 0.26, scale: 1 }
+  { id: 'calc',  x: 0.27, y: 0.50, w: 0.24, h: 0.72, scale: 1 },
+  { id: 'clock', x: 0.68, y: 0.30, w: 0.44, h: 0.22, scale: 1 }
 ];
 
 const keys = [
-  ['C', '(', ')', '/'],
+  ['AC', 'DEL', '+/-', '/'],
   ['7', '8', '9', '*'],
   ['4', '5', '6', '-'],
   ['1', '2', '3', '+'],
-  ['0', '.', 'DEL', '=']
+  ['%', '0', '.', '=']
 ];
+const keyLabel = { '/': '\u00f7', '*': '\u00d7', '-': '\u2212', 'DEL': '\u232b' };
+const opKeys = ['AC', 'DEL', '+/-', '/', '*', '-', '+'];
+
 let expr = '';
 let shown = '0';
-let hoverKey = null;
-let hoverStart = 0;
 let lastPressed = '';
 let lastPressedAt = 0;
 
 function press(k) {
-  if (k === 'C') { expr = ''; shown = '0'; return; }
+  if (k === 'AC') { expr = ''; shown = '0'; return; }
   if (k === 'DEL') { expr = expr.slice(0, -1); shown = expr || '0'; return; }
+  if (k === '+/-') {
+    if (expr.startsWith('-')) expr = expr.slice(1); else if (expr) expr = '-' + expr;
+    shown = expr || '0';
+    return;
+  }
+  if (k === '%') { expr += '/100'; shown = expr; return; }
   if (k === '=') {
     try {
       if (/^[0-9+\-*/().\s]+$/.test(expr) && expr.length > 0) {
@@ -101,45 +109,79 @@ function panelRect(p, W, H) {
   return { x: p.x * W - w / 2, y: p.y * H - h / 2, w: w, h: h };
 }
 
-function drawCalc(ctx, R) {
-  ctx.fillStyle = 'rgba(20,20,30,0.78)';
-  ctx.fillRect(R.x, R.y, R.w, R.h);
-  ctx.strokeStyle = SKY;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(R.x, R.y, R.w, R.h);
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
 
+function calcGeom(R) {
   const pad = R.w * 0.04;
-  const dispH = R.h * 0.16;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(R.x + pad, R.y + pad, R.w - pad * 2, dispH);
-  ctx.fillStyle = LIGHTGREEN;
-  ctx.font = (dispH * 0.5) + 'px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(shown.slice(-12), R.x + R.w - pad * 2, R.y + pad + dispH / 2);
-
+  const dispH = R.h * 0.2;
   const gy = R.y + dispH + pad * 2;
   const bw = (R.w - pad * 5) / 4;
   const bh = (R.h - dispH - pad * 8) / 5;
+  return { pad, dispH, gy, bw, bh };
+}
+
+function isHovered(k) {
+  return hs[0].hoverKey === k || hs[1].hoverKey === k;
+}
+function hoverProgress(k) {
+  let best = 0;
+  for (const h of hs) {
+    if (h.hoverKey === k) best = Math.max(best, Math.min(1, (Date.now() - h.hoverStart) / HOLD_MS));
+  }
+  return best;
+}
+
+function drawCalc(ctx, R) {
+  const G = calcGeom(R);
+  ctx.fillStyle = 'rgba(0,0,0,0.85)';
+  roundRect(ctx, R.x, R.y, R.w, R.h, R.w * 0.06);
+  ctx.fill();
+  ctx.strokeStyle = SKY;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff';
+  ctx.font = (G.dispH * 0.5) + 'px sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(shown.slice(-11), R.x + R.w - G.pad * 2, R.y + G.pad + G.dispH / 2);
+
   for (let r = 0; r < 5; r++) {
     for (let c = 0; c < 4; c++) {
       const k = keys[r][c];
-      const kx = R.x + pad + c * (bw + pad);
-      const ky = gy + r * (bh + pad);
-      const isHover = hoverKey === k;
+      const kx = R.x + G.pad + c * (G.bw + G.pad);
+      const ky = G.gy + r * (G.bh + G.pad);
+      const hov = isHovered(k);
       const just = lastPressed === k && Date.now() - lastPressedAt < 300;
-      ctx.fillStyle = just ? SKY : (isHover ? 'rgba(135,206,235,0.35)' : 'rgba(255,255,255,0.15)');
-      ctx.fillRect(kx, ky, bw, bh);
-      ctx.fillStyle = '#fff';
-      ctx.font = (bh * 0.4) + 'px sans-serif';
+      let base = '#333333';
+      if (opKeys.indexOf(k) >= 0) base = '#5a3f3f';
+      if (k === '=') base = '#ffb3b8';
+      ctx.fillStyle = just ? SKY : base;
+      roundRect(ctx, kx, ky, G.bw, G.bh, G.bh * 0.5);
+      ctx.fill();
+      if (hov) {
+        ctx.strokeStyle = LIGHTGREEN;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      ctx.fillStyle = (k === '=') ? '#000' : (opKeys.indexOf(k) >= 0 ? '#ffb3b8' : '#fff');
+      ctx.font = (G.bh * 0.42) + 'px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(k, kx + bw / 2, ky + bh / 2);
-      if (isHover) {
-        const pr = Math.min(1, (Date.now() - hoverStart) / HOLD_MS);
+      ctx.fillText(keyLabel[k] || k, kx + G.bw / 2, ky + G.bh / 2);
+      if (hov) {
+        const pr = hoverProgress(k);
         ctx.strokeStyle = LIGHTGREEN;
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(kx + bw / 2, ky + bh / 2, Math.min(bw, bh) * 0.45, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2);
+        ctx.arc(kx + G.bw / 2, ky + G.bh / 2, Math.min(G.bw, G.bh) * 0.6, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2);
         ctx.stroke();
       }
     }
@@ -147,86 +189,102 @@ function drawCalc(ctx, R) {
 }
 
 function keyAt(R, pt) {
-  const pad = R.w * 0.04;
-  const dispH = R.h * 0.16;
-  const gy = R.y + dispH + pad * 2;
-  const bw = (R.w - pad * 5) / 4;
-  const bh = (R.h - dispH - pad * 8) / 5;
+  const G = calcGeom(R);
   for (let r = 0; r < 5; r++) {
     for (let c = 0; c < 4; c++) {
-      const kx = R.x + pad + c * (bw + pad);
-      const ky = gy + r * (bh + pad);
-      if (pt.x >= kx && pt.x <= kx + bw && pt.y >= ky && pt.y <= ky + bh) return keys[r][c];
+      const kx = R.x + G.pad + c * (G.bw + G.pad);
+      const ky = G.gy + r * (G.bh + G.pad);
+      if (pt.x >= kx && pt.x <= kx + G.bw && pt.y >= ky && pt.y <= ky + G.bh) return keys[r][c];
     }
   }
   return null;
 }
 
+// ---------- digital wall clock ----------
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 function drawClock(ctx, R) {
-  ctx.fillStyle = 'rgba(20,20,30,0.78)';
-  ctx.fillRect(R.x, R.y, R.w, R.h);
+  ctx.fillStyle = '#d3d3d3';
+  roundRect(ctx, R.x, R.y, R.w, R.h, R.h * 0.08);
+  ctx.fill();
   ctx.strokeStyle = SKY;
   ctx.lineWidth = 2;
-  ctx.strokeRect(R.x, R.y, R.w, R.h);
+  ctx.stroke();
+
   const d = new Date();
-  const hh = String(d.getHours()).padStart(2, '0');
+  let h12 = d.getHours() % 12;
+  if (h12 === 0) h12 = 12;
   const mm = String(d.getMinutes()).padStart(2, '0');
-  const ss = String(d.getSeconds()).padStart(2, '0');
-  ctx.fillStyle = LIGHTGREEN;
-  ctx.textAlign = 'center';
+  const pm = d.getHours() >= 12;
+  const dayIdx = d.getDay();
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.font = (R.h * 0.34) + 'px sans-serif';
-  ctx.fillText(hh + ':' + mm, R.x + R.w / 2, R.y + R.h * 0.42);
-  ctx.fillStyle = '#fff';
-  ctx.font = (R.h * 0.18) + 'px sans-serif';
-  ctx.fillText(ss, R.x + R.w / 2, R.y + R.h * 0.76);
+  ctx.font = (R.h * 0.1) + 'px sans-serif';
+  for (let i = 0; i < 7; i++) {
+    const di = order[i];
+    ctx.fillStyle = di === dayIdx ? '#000000' : CLOCKGREEN;
+    ctx.fillText(DAYS[di], R.x + R.w * 0.03, R.y + R.h * (0.12 + i * 0.12));
+  }
+
+  ctx.fillStyle = CLOCKGREEN;
+  ctx.font = (R.h * 0.1) + 'px sans-serif';
+  ctx.fillText(pm ? 'PM' : 'AM', R.x + R.w * 0.16, R.y + R.h * 0.22);
+
+  ctx.fillStyle = CLOCKGREEN;
+  ctx.textAlign = 'center';
+  ctx.font = 'bold ' + (R.h * 0.62) + 'px monospace';
+  ctx.fillText(h12 + ':' + mm, R.x + R.w * 0.50, R.y + R.h * 0.50);
+
+  ctx.textAlign = 'right';
+  ctx.font = 'bold ' + (R.h * 0.2) + 'px monospace';
+  ctx.fillText(dd + '.' + mo, R.x + R.w * 0.97, R.y + R.h * 0.82);
 }
 
-// ---------- grab ----------
-let grabbed = null;
-let grabOffset = { x: 0, y: 0 };
-
-function handleGrab(pinching, pt, W, H) {
-  if (pinching && pt) {
-    if (!grabbed) {
+// ---------- per-hand logic ----------
+function handleHand(h, W, H) {
+  // grab
+  if (h.pinching && h.tip) {
+    if (!h.grabbed) {
       for (let i = panels.length - 1; i >= 0; i--) {
         const R = panelRect(panels[i], W, H);
-        if (pt.x >= R.x && pt.x <= R.x + R.w && pt.y >= R.y && pt.y <= R.y + R.h) {
-          grabbed = panels[i];
-          grabOffset = { x: grabbed.x - pt.x / W, y: grabbed.y - pt.y / H };
+        if (h.tip.x >= R.x && h.tip.x <= R.x + R.w && h.tip.y >= R.y && h.tip.y <= R.y + R.h) {
+          const other = hs[0] === h ? hs[1] : hs[0];
+          if (other.grabbed === panels[i]) continue;
+          h.grabbed = panels[i];
+          h.grabOffset = { x: h.grabbed.x - h.tip.x / W, y: h.grabbed.y - h.tip.y / H };
           break;
         }
       }
     }
-    if (grabbed) {
-      grabbed.x = pt.x / W + grabOffset.x;
-      grabbed.y = pt.y / H + grabOffset.y;
+    if (h.grabbed) {
+      h.grabbed.x = h.tip.x / W + h.grabOffset.x;
+      h.grabbed.y = h.tip.y / H + h.grabOffset.y;
     }
   } else {
-    grabbed = null;
+    h.grabbed = null;
   }
-}
 
-function updateHover(pt, W, H) {
+  // hover and press on calculator keys
   let found = null;
-  if (pt && !grabbed) {
-    const calc = panels[0];
-    const R = panelRect(calc, W, H);
-    found = keyAt(R, pt);
+  if (h.tip && !h.grabbed) {
+    found = keyAt(panelRect(panels[0], W, H), h.tip);
   }
-  if (found !== hoverKey) {
-    hoverKey = found;
-    hoverStart = Date.now();
-  } else if (hoverKey && Date.now() - hoverStart >= HOLD_MS) {
-    press(hoverKey);
-    lastPressed = hoverKey;
+  if (found !== h.hoverKey) {
+    h.hoverKey = found;
+    h.hoverStart = Date.now();
+  } else if (h.hoverKey && Date.now() - h.hoverStart >= HOLD_MS) {
+    press(h.hoverKey);
+    lastPressed = h.hoverKey;
     lastPressedAt = Date.now();
-    hoverStart = Date.now();
+    h.hoverStart = Date.now();
   }
 }
 
 // ---------- drawing ----------
-function drawEye(ctx, canvas, results, tip) {
+function drawEye(ctx, canvas, results) {
   const W = canvas.width, H = canvas.height;
   ctx.save();
   ctx.clearRect(0, 0, W, H);
@@ -241,20 +299,22 @@ function drawEye(ctx, canvas, results, tip) {
     const R = panelRect(p, W, H);
     if (p.id === 'calc') drawCalc(ctx, R);
     if (p.id === 'clock') drawClock(ctx, R);
-    if (grabbed === p) {
+    if (hs[0].grabbed === p || hs[1].grabbed === p) {
       ctx.strokeStyle = LIGHTGREEN;
       ctx.lineWidth = 4;
       ctx.strokeRect(R.x, R.y, R.w, R.h);
     }
   }
-  if (tip) {
-    ctx.fillStyle = LIGHTGREEN;
-    ctx.beginPath();
-    ctx.arc(tip.x, tip.y, 10, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+  for (const h of hs) {
+    if (h.tip) {
+      ctx.fillStyle = LIGHTGREEN;
+      ctx.beginPath();
+      ctx.arc(h.tip.x, h.tip.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -265,33 +325,55 @@ function onResults(results) {
   left.width = cw; left.height = ch;
   if (vr) { right.width = cw; right.height = ch; }
 
-  let rawTip = null;
-  let pinching = false;
-  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
-    const lm = results.multiHandLandmarks[0];
-    rawTip = { x: lm[8].x * cw, y: lm[8].y * ch };
-    const pd = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
-    smoothPinch = smoothPinch === null ? pd : smoothPinch + (pd - smoothPinch) * 0.5;
-    pinching = smoothPinch < 0.05;
-  } else {
-    smoothPinch = null;
+  const list = results.multiHandLandmarks || [];
+
+  // order the detected hands left to right on screen so each keeps its own slot
+  const detected = list.map(lm => ({ lm: lm, x: lm[8].x * cw, y: lm[8].y * ch }));
+  detected.sort((a, b) => a.x - b.x);
+
+  let slots = [null, null];
+  if (detected.length === 1) {
+    // give the single hand to the slot whose last tip is closest
+    let idx = 0;
+    if (hs[0].tip && hs[1].tip) {
+      const d0 = Math.hypot(hs[0].tip.x - detected[0].x, hs[0].tip.y - detected[0].y);
+      const d1 = Math.hypot(hs[1].tip.x - detected[0].x, hs[1].tip.y - detected[0].y);
+      idx = d0 <= d1 ? 0 : 1;
+    } else if (hs[1].tip && !hs[0].tip) {
+      idx = 1;
+    }
+    slots[idx] = detected[0];
+  } else if (detected.length >= 2) {
+    slots[0] = detected[0];
+    slots[1] = detected[1];
   }
 
-  if (rawTip) smoothTip = smoothPoint(smoothTip, rawTip, 0.25);
-  else smoothTip = null;
+  for (let i = 0; i < 2; i++) {
+    const h = hs[i];
+    const d = slots[i];
+    if (d) {
+      const raw = { x: d.x, y: d.y };
+      h.tip = h.tip ? { x: h.tip.x + (raw.x - h.tip.x) * SMOOTH, y: h.tip.y + (raw.y - h.tip.y) * SMOOTH } : raw;
+      const pd = Math.hypot(d.lm[4].x - d.lm[8].x, d.lm[4].y - d.lm[8].y);
+      h.pinch = h.pinch === null ? pd : h.pinch + (pd - h.pinch) * 0.5;
+      h.pinching = h.pinch < 0.05;
+    } else {
+      h.tip = null;
+      h.pinch = null;
+      h.pinching = false;
+    }
+    handleHand(h, cw, ch);
+  }
 
-  handleGrab(pinching, smoothTip, cw, ch);
-  updateHover(smoothTip, cw, ch);
-
-  drawEye(lctx, left, results, smoothTip);
-  if (vr) drawEye(rctx, right, results, smoothTip);
+  drawEye(lctx, left, results);
+  if (vr) drawEye(rctx, right, results);
 }
 
 const hands = new Hands({
   locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
 });
 hands.setOptions({
-  maxNumHands: 1,
+  maxNumHands: 2,
   modelComplexity: 1,
   minDetectionConfidence: 0.6,
   minTrackingConfidence: 0.6
