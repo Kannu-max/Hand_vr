@@ -10,11 +10,16 @@
   #stage { display: flex; width: 100vw; height: 100vh; }
   .eye { flex: 1; width: 50%; height: 100%; }
   .eye canvas { width: 100%; height: 100%; display: block; }
-  #vrBtn { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 8px 16px; font-size: 15px; border-radius: 8px; border: none; background: #87ceeb; }
+  .btn { position: fixed; bottom: 8px; z-index: 6; padding: 8px 14px; font-size: 15px; border-radius: 8px; border: none; background: #87ceeb; }
+  #vrBtn { left: 50%; transform: translateX(-50%); }
+  #sensBtn { left: 8px; }
+  #recBtn { right: 8px; }
 </style>
 </head>
 <body>
-<button id="vrBtn">VR mode</button>
+<button class="btn" id="sensBtn">Start sensors</button>
+<button class="btn" id="vrBtn">VR mode</button>
+<button class="btn" id="recBtn">Re-centre</button>
 <video id="video" playsinline></video>
 <div id="stage">
   <div class="eye"><canvas id="left"></canvas></div>
@@ -33,6 +38,8 @@ const lctx = left.getContext('2d');
 const rctx = right.getContext('2d');
 const rightEye = document.getElementById('rightEye');
 const vrBtn = document.getElementById('vrBtn');
+const sensBtn = document.getElementById('sensBtn');
+const recBtn = document.getElementById('recBtn');
 
 let vr = false;
 rightEye.style.display = 'none';
@@ -49,21 +56,72 @@ const SKY = '#87ceeb';
 const LIGHTGREEN = '#b6ffb6';
 const CLOCKGREEN = '#00e000';
 const HOLD_MS = 2000;
-
-// ---------- smoothing: higher number = dot follows the finger more closely ----------
 const SMOOTH = 0.75;
 
-// ---------- hand state: up to two hands, matched by position ----------
+// ---------- phone rotation (gyroscope) ----------
+// yaw = turning left or right, pitch = tilting up or down, in degrees
+let yaw = 0, pitch = 0;
+let yawZero = null, pitchZero = null;
+let rawYaw = 0, rawPitch = 0;
+let sensorsOn = false;
+// how many degrees of phone turning equal one full screen width
+const FOV_X = 60;
+const FOV_Y = 40;
+
+function onOrient(e) {
+  if (e.alpha === null || e.alpha === undefined) return;
+  rawYaw = e.alpha;
+  // beta is 90 when the phone is upright
+  rawPitch = (e.beta || 0) - 90;
+  if (yawZero === null) { yawZero = rawYaw; pitchZero = rawPitch; }
+  let dy = rawYaw - yawZero;
+  while (dy > 180) dy -= 360;
+  while (dy < -180) dy += 360;
+  yaw = dy;
+  pitch = rawPitch - pitchZero;
+}
+
+sensBtn.onclick = async () => {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== 'granted') return;
+    }
+    window.addEventListener('deviceorientation', onOrient, true);
+    sensorsOn = true;
+    sensBtn.textContent = 'Sensors on';
+  } catch (err) {
+    sensBtn.textContent = 'No sensor';
+  }
+};
+recBtn.onclick = () => { yawZero = null; };
+
+// ---------- hand state: up to two hands ----------
 const hs = [
-  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0, seen: false },
-  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0, seen: false }
+  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0 },
+  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0 }
 ];
 
-// ---------- panels ----------
+// ---------- panels live in the room ----------
+// ax, ay = where the panel hangs in the room, in degrees from straight ahead
+// aw, ah = panel size in degrees
 const panels = [
-  { id: 'calc',  x: 0.27, y: 0.50, w: 0.24, h: 0.72, scale: 1 },
-  { id: 'clock', x: 0.68, y: 0.30, w: 0.44, h: 0.22, scale: 1 }
+  { id: 'calc',  ax: -14, ay: 0,   aw: 14, ah: 28 },
+  { id: 'clock', ax: 18,  ay: -10, aw: 26, ah: 13 }
 ];
+
+function toScreen(ax, ay, W, H) {
+  return { x: W / 2 + ((ax - yaw) / FOV_X) * W, y: H / 2 + ((ay + pitch) / FOV_Y) * H };
+}
+function toRoom(x, y, W, H) {
+  return { ax: ((x - W / 2) / W) * FOV_X + yaw, ay: ((y - H / 2) / H) * FOV_Y - pitch };
+}
+function panelRect(p, W, H) {
+  const c = toScreen(p.ax, p.ay, W, H);
+  const w = (p.aw / FOV_X) * W;
+  const h = (p.ah / FOV_Y) * H;
+  return { x: c.x - w / 2, y: c.y - h / 2, w: w, h: h };
+}
 
 const keys = [
   ['AC', 'DEL', '+/-', '/'],
@@ -103,12 +161,6 @@ function press(k) {
   shown = expr;
 }
 
-function panelRect(p, W, H) {
-  const w = p.w * W * p.scale;
-  const h = p.h * H * p.scale;
-  return { x: p.x * W - w / 2, y: p.y * H - h / 2, w: w, h: h };
-}
-
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
@@ -128,9 +180,6 @@ function calcGeom(R) {
   return { pad, dispH, gy, bw, bh };
 }
 
-function isHovered(k) {
-  return hs[0].hoverKey === k || hs[1].hoverKey === k;
-}
 function hoverProgress(k) {
   let best = 0;
   for (const h of hs) {
@@ -138,6 +187,7 @@ function hoverProgress(k) {
   }
   return best;
 }
+function isHovered(k) { return hs[0].hoverKey === k || hs[1].hoverKey === k; }
 
 function drawCalc(ctx, R) {
   const G = calcGeom(R);
@@ -167,11 +217,7 @@ function drawCalc(ctx, R) {
       ctx.fillStyle = just ? SKY : base;
       roundRect(ctx, kx, ky, G.bw, G.bh, G.bh * 0.5);
       ctx.fill();
-      if (hov) {
-        ctx.strokeStyle = LIGHTGREEN;
-        ctx.lineWidth = 3;
-        ctx.stroke();
-      }
+      if (hov) { ctx.strokeStyle = LIGHTGREEN; ctx.lineWidth = 3; ctx.stroke(); }
       ctx.fillStyle = (k === '=') ? '#000' : (opKeys.indexOf(k) >= 0 ? '#ffb3b8' : '#fff');
       ctx.font = (G.bh * 0.42) + 'px sans-serif';
       ctx.textAlign = 'center';
@@ -200,7 +246,6 @@ function keyAt(R, pt) {
   return null;
 }
 
-// ---------- digital wall clock ----------
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 function drawClock(ctx, R) {
   ctx.fillStyle = '#d3d3d3';
@@ -228,16 +273,12 @@ function drawClock(ctx, R) {
     ctx.fillStyle = di === dayIdx ? '#000000' : CLOCKGREEN;
     ctx.fillText(DAYS[di], R.x + R.w * 0.03, R.y + R.h * (0.12 + i * 0.12));
   }
-
   ctx.fillStyle = CLOCKGREEN;
   ctx.font = (R.h * 0.1) + 'px sans-serif';
   ctx.fillText(pm ? 'PM' : 'AM', R.x + R.w * 0.16, R.y + R.h * 0.22);
-
-  ctx.fillStyle = CLOCKGREEN;
   ctx.textAlign = 'center';
   ctx.font = 'bold ' + (R.h * 0.62) + 'px monospace';
   ctx.fillText(h12 + ':' + mm, R.x + R.w * 0.50, R.y + R.h * 0.50);
-
   ctx.textAlign = 'right';
   ctx.font = 'bold ' + (R.h * 0.2) + 'px monospace';
   ctx.fillText(dd + '.' + mo, R.x + R.w * 0.97, R.y + R.h * 0.82);
@@ -245,7 +286,6 @@ function drawClock(ctx, R) {
 
 // ---------- per-hand logic ----------
 function handleHand(h, W, H) {
-  // grab
   if (h.pinching && h.tip) {
     if (!h.grabbed) {
       for (let i = panels.length - 1; i >= 0; i--) {
@@ -254,20 +294,21 @@ function handleHand(h, W, H) {
           const other = hs[0] === h ? hs[1] : hs[0];
           if (other.grabbed === panels[i]) continue;
           h.grabbed = panels[i];
-          h.grabOffset = { x: h.grabbed.x - h.tip.x / W, y: h.grabbed.y - h.tip.y / H };
+          const room = toRoom(h.tip.x, h.tip.y, W, H);
+          h.grabOffset = { x: h.grabbed.ax - room.ax, y: h.grabbed.ay - room.ay };
           break;
         }
       }
     }
     if (h.grabbed) {
-      h.grabbed.x = h.tip.x / W + h.grabOffset.x;
-      h.grabbed.y = h.tip.y / H + h.grabOffset.y;
+      const room = toRoom(h.tip.x, h.tip.y, W, H);
+      h.grabbed.ax = room.ax + h.grabOffset.x;
+      h.grabbed.ay = room.ay + h.grabOffset.y;
     }
   } else {
     h.grabbed = null;
   }
 
-  // hover and press on calculator keys
   let found = null;
   if (h.tip && !h.grabbed) {
     found = keyAt(panelRect(panels[0], W, H), h.tip);
@@ -283,7 +324,6 @@ function handleHand(h, W, H) {
   }
 }
 
-// ---------- drawing ----------
 function drawEye(ctx, canvas, results) {
   const W = canvas.width, H = canvas.height;
   ctx.save();
@@ -297,6 +337,8 @@ function drawEye(ctx, canvas, results) {
   }
   for (const p of panels) {
     const R = panelRect(p, W, H);
+    // skip panels that are fully off screen: they are somewhere else in the room
+    if (R.x + R.w < 0 || R.x > W || R.y + R.h < 0 || R.y > H) continue;
     if (p.id === 'calc') drawCalc(ctx, R);
     if (p.id === 'clock') drawClock(ctx, R);
     if (hs[0].grabbed === p || hs[1].grabbed === p) {
@@ -312,6 +354,81 @@ function drawEye(ctx, canvas, results) {
       ctx.arc(h.tip.x, h.tip.y, 10, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function onResults(results) {
+  const cw = left.clientWidth || 640;
+  const ch = left.clientHeight || 480;
+  left.width = cw; left.height = ch;
+  if (vr) { right.width = cw; right.height = ch; }
+
+  const list = results.multiHandLandmarks || [];
+  const detected = list.map(lm => ({ lm: lm, x: lm[8].x * cw, y: lm[8].y * ch }));
+  detected.sort((a, b) => a.x - b.x);
+
+  let slots = [null, null];
+  if (detected.length === 1) {
+    let idx = 0;
+    if (hs[0].tip && hs[1].tip) {
+      const d0 = Math.hypot(hs[0].tip.x - detected[0].x, hs[0].tip.y - detected[0].y);
+      const d1 = Math.hypot(hs[1].tip.x - detected[0].x, hs[1].tip.y - detected[0].y);
+      idx = d0 <= d1 ? 0 : 1;
+    } else if (hs[1].tip && !hs[0].tip) {
+      idx = 1;
+    }
+    slots[idx] = detected[0];
+  } else if (detected.length >= 2) {
+    slots[0] = detected[0];
+    slots[1] = detected[1];
+  }
+
+  for (let i = 0; i < 2; i++) {
+    const h = hs[i];
+    const d = slots[i];
+    if (d) {
+      const raw = { x: d.x, y: d.y };
+      h.tip = h.tip ? { x: h.tip.x + (raw.x - h.tip.x) * SMOOTH, y: h.tip.y + (raw.y - h.tip.y) * SMOOTH } : raw;
+      const pd = Math.hypot(d.lm[4].x - d.lm[8].x, d.lm[4].y - d.lm[8].y);
+      h.pinch = h.pinch === null ? pd : h.pinch + (pd - h.pinch) * 0.5;
+      h.pinching = h.pinch < 0.05;
+    } else {
+      h.tip = null;
+      h.pinch = null;
+      h.pinching = false;
+    }
+    handleHand(h, cw, ch);
+  }
+
+  drawEye(lctx, left, results);
+  if (vr) drawEye(rctx, right, results);
+}
+
+const hands = new Hands({
+  locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+hands.setOptions({
+  maxNumHands: 2,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
+});
+hands.onResults(onResults);
+
+const camera = new Camera(video, {
+  onFrame: async () => { await hands.send({ image: video }); },
+  width: 640,
+  height: 480,
+  facingMode: 'environment'
+});
+camera.start();
+</script>
+</body>
+</html>rokeStyle = '#fff';
       ctx.lineWidth = 2;
       ctx.stroke();
     }
