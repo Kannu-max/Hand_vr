@@ -1,298 +1,149 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Hand VR Panels</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  video { display: none; }
-  #stage { display: flex; width: 100vw; height: 100vh; }
-  .eye { flex: 1; width: 50%; height: 100%; }
-  .eye canvas { width: 100%; height: 100%; display: block; }
-  .btn { position: fixed; bottom: 8px; z-index: 6; padding: 8px 14px; font-size: 15px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.6); background: rgba(255,255,255,0.25); color: #fff; }
-  #vrBtn { left: 50%; transform: translateX(-50%); }
-  #sensBtn { left: 8px; }
-  #recBtn { right: 8px; }
-  #ytWrap { position: fixed; z-index: 4; border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,0.6); box-shadow: 0 8px 30px rgba(0,0,0,0.5); background: #000; display: none; pointer-events: none; }
-  #ytWrap iframe { width: 100%; height: 100%; border: 0; pointer-events: none; }
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+#in{display:none}
+#stage{display:flex;width:100vw;height:100vh}
+canvas{flex:1;width:50%;height:100%}
+.b{position:fixed;bottom:6px;z-index:6;padding:8px 14px;border-radius:20px;border:1px solid #fff8;background:#fff3;color:#fff}
+#yt{position:fixed;z-index:4;pointer-events:none;border-radius:14px;overflow:hidden}
+#yt iframe{width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
-<button class="btn" id="sensBtn">Start sensors</button>
-<button class="btn" id="vrBtn">VR mode</button>
-<button class="btn" id="recBtn">Re-centre</button>
-<video id="video" playsinline></video>
-<div id="stage">
-  <div class="eye"><canvas id="left"></canvas></div>
-  <div class="eye" id="rightEye"><canvas id="right"></canvas></div>
-</div>
-<div id="ytWrap"><div id="ytPlayer"></div></div>
-
+<video id="in" playsinline></video>
+<div id="stage"><canvas id="L"></canvas><canvas id="R" style="display:none"></canvas></div>
+<div id="yt"><div id="player"></div></div>
+<button class="b" id="sens" style="left:8px">Start sensors</button>
+<button class="b" id="vrb" style="left:42%">VR mode</button>
+<button class="b" id="rec" style="right:8px">Re-centre</button>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
-<script src="https://www.youtube.com/iframe_api"></script>
-
 <script>
-const video = document.getElementById('video');
-const left = document.getElementById('left');
-const right = document.getElementById('right');
-const lctx = left.getContext('2d');
-const rctx = right.getContext('2d');
-const rightEye = document.getElementById('rightEye');
-const vrBtn = document.getElementById('vrBtn');
-const sensBtn = document.getElementById('sensBtn');
-const recBtn = document.getElementById('recBtn');
-const ytWrap = document.getElementById('ytWrap');
+const $=id=>document.getElementById(id);
+const L=$('L'),R=$('R'),box=$('yt');
+const HOLD=1000;
+let vr=false,yaw=0,pitch=0,zy=null,zp=0;
+$('vrb').onclick=()=>{vr=!vr;R.style.display=vr?'block':'none';if(vr)document.documentElement.requestFullscreen().catch(()=>{});};
+$('sens').onclick=()=>{addEventListener('deviceorientation',e=>{
+ if(e.alpha===null)return;
+ const p=e.beta-90;
+ if(zy===null){zy=e.alpha;zp=p;}
+ yaw=((e.alpha-zy+540)%360)-180;pitch=p-zp;
+});$('sens').textContent='Sensors on';};
+$('rec').onclick=()=>{zy=null;};
 
-let vr = false;
-rightEye.style.display = 'none';
-vrBtn.onclick = () => {
-  vr = !vr;
-  rightEye.style.display = vr ? 'block' : 'none';
-  vrBtn.textContent = vr ? 'Normal mode' : 'VR mode';
-  if (vr && document.documentElement.requestFullscreen) {
-    document.documentElement.requestFullscreen().catch(() => {});
-  }
-};
+// videos: change the code and the name to your own
+const LIST=[['aqz-KE-bpKQ','Big Buck Bunny'],['eRsGyueVLvQ','Sintel'],['R6MlUcmOul8','Tears of Steel'],['9bZkp7q19f0','Gangnam Style'],['kJQP7kiw5Fk','Despacito'],['jNQXAC9IVRw','Me at the zoo'],['M7lc1UVf-VE','YouTube demo'],['dQw4w9WgXcQ','Never Gonna Give You Up']];
+const thumbs=LIST.map(v=>{const i=new Image();i.src='https://i.ytimg.com/vi/'+v[0]+'/mqdefault.jpg';return i;});
+let player,ready=false,scroll=0;
+window.onYouTubeIframeAPIReady=()=>{player=new YT.Player('player',{videoId:LIST[0][0],playerVars:{playsinline:1,rel:0},events:{onReady:()=>ready=true}});};
 
-// ---------- glass theme colours ----------
-const ICE = '#cfe8ff';
-const WHITE = '#ffffff';
-const GLASS_EDGE = 'rgba(255,255,255,0.55)';
-const GLOW = 'rgba(160,210,255,0.9)';
-const HOLD_MS = 2000;
-const SMOOTH = 0.75;
+const P={calc:{ax:-14,ay:9,w:30,h:18},vid:{ax:-14,ay:-10,w:30,h:18},list:{ax:17,ay:2,w:22,h:30},clock:{ax:44,ay:0,w:16,h:16}};
+function rect(p,W,H){const w=p.w/60*W,h=p.h/40*H;return{x:W/2+(p.ax-yaw)/60*W-w/2,y:H/2+(p.ay+pitch)/40*H-h/2,w,h};}
+const inside=(t,r)=>t.x>=r.x&&t.x<=r.x+r.w&&t.y>=r.y&&t.y<=r.y+r.h;
 
-// ---------- phone rotation ----------
-let yaw = 0, pitch = 0;
-let yawZero = null, pitchZero = null;
-let rawYaw = 0, rawPitch = 0;
-const FOV_X = 60;
-const FOV_Y = 40;
-
-function onOrient(e) {
-  if (e.alpha === null || e.alpha === undefined) return;
-  rawYaw = e.alpha;
-  rawPitch = (e.beta || 0) - 90;
-  if (yawZero === null) { yawZero = rawYaw; pitchZero = rawPitch; }
-  let dy = rawYaw - yawZero;
-  while (dy > 180) dy -= 360;
-  while (dy < -180) dy += 360;
-  yaw = dy;
-  pitch = rawPitch - pitchZero;
+const KEYS=['7','8','9','/','C','4','5','6','*','DEL','1','2','3','-','(','0','.',')','+','='];
+let expr='';
+function calc(k){
+ if(k==='C')expr='';
+ else if(k==='DEL')expr=expr.slice(0,-1);
+ else if(k==='='){try{expr=String(Math.round(Function('return ('+expr+')')()*1e8)/1e8);}catch(e){expr='';}}
+ else expr+=k;
 }
 
-sensBtn.onclick = async () => {
-  try {
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const r = await DeviceOrientationEvent.requestPermission();
-      if (r !== 'granted') return;
-    }
-    window.addEventListener('deviceorientation', onOrient, true);
-    sensBtn.textContent = 'Sensors on';
-  } catch (err) {
-    sensBtn.textContent = 'No sensor';
-  }
-};
-recBtn.onclick = () => { yawZero = null; };
-
-// ---------- hands ----------
-const hs = [
-  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0 },
-  { tip: null, pinch: null, pinching: false, grabbed: null, grabOffset: { x: 0, y: 0 }, hoverKey: null, hoverStart: 0 }
-];
-
-// ---------- panels in the room ----------
-// the YouTube panel is a video window plus a control strip under it
-const panels = [
-  { id: 'calc',  ax: -6, ay: 6,   aw: 36, ah: 20 },
-  { id: 'clock', ax: 22, ay: -12, aw: 17, ah: 17 },
-  { id: 'yt',    ax: -6, ay: -12, aw: 30, ah: 20 }
-];
-
-function toScreen(ax, ay, W, H) {
-  return { x: W / 2 + ((ax - yaw) / FOV_X) * W, y: H / 2 + ((ay + pitch) / FOV_Y) * H };
-}
-function toRoom(x, y, W, H) {
-  return { ax: ((x - W / 2) / W) * FOV_X + yaw, ay: ((y - H / 2) / H) * FOV_Y - pitch };
-}
-function panelRect(p, W, H) {
-  const c = toScreen(p.ax, p.ay, W, H);
-  const w = (p.aw / FOV_X) * W;
-  const h = (p.ah / FOV_Y) * H;
-  return { x: c.x - w / 2, y: c.y - h / 2, w: w, h: h };
+// every button on screen, with what it does
+function buttons(W,H){
+ const out=[];
+ const c=rect(P.calc,W,H),kw=c.w/5,kh=c.h*0.75/4;
+ KEYS.forEach((k,i)=>out.push({id:'k'+k,label:k,x:c.x+(i%5)*kw+2,y:c.y+c.h*0.25+Math.floor(i/5)*kh+2,w:kw-4,h:kh-4,go:()=>calc(k)}));
+ const v=rect(P.vid,W,H),bw=v.w/3,by=v.y+v.h*0.8;
+ [['PLAY',()=>ready&&player.playVideo()],['PAUSE',()=>ready&&player.pauseVideo()],['OPEN YOUTUBE',()=>location.href='https://m.youtube.com']].forEach((b,i)=>out.push({id:b[0],label:b[0],x:v.x+i*bw+3,y:by,w:bw-6,h:v.h*0.18,go:b[1]}));
+ const l=rect(P.list,W,H),ih=l.h/3.3;
+ LIST.forEach((vd,i)=>{const y=l.y+6+i*ih-scroll*l.h;
+  if(y>=l.y&&y+ih<=l.y+l.h+8)out.push({id:'v'+i,img:thumbs[i],label:vd[1],x:l.x+6,y,w:l.w-12,h:ih-6,go:()=>ready&&player.loadVideoById(vd[0])});});
+ return out;
 }
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+function glass(g,x,y,w,h,r){
+ g.beginPath();g.roundRect(x,y,w,h,r);
+ g.fillStyle='rgba(60,90,130,0.45)';g.fill();
+ g.strokeStyle='rgba(255,255,255,0.55)';g.lineWidth=1.5;g.stroke();
 }
 
-function glassPanel(ctx, x, y, w, h, r) {
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.35)';
-  ctx.shadowBlur = h * 0.12;
-  ctx.shadowOffsetY = h * 0.03;
-  roundRect(ctx, x, y, w, h, r);
-  ctx.fillStyle = 'rgba(30,50,80,0.45)';
-  ctx.fill();
-  ctx.restore();
-
-  roundRect(ctx, x, y, w, h, r);
-  const g = ctx.createLinearGradient(x, y, x, y + h);
-  g.addColorStop(0, 'rgba(255,255,255,0.28)');
-  g.addColorStop(1, 'rgba(255,255,255,0.08)');
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.strokeStyle = GLASS_EDGE;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+const hs=[{},{}];
+function handle(h,t,pinch,W,H){
+ if(!t){h.tip=null;h.id=null;h.grab=null;return;}
+ const old=h.tip;h.tip=t;
+ if(pinch){
+  if(!h.grab){const k=Object.keys(P).find(n=>inside(t,rect(P[n],W,H)));if(k)h.grab=P[k];}
+  else if(old){h.grab.ax+=(t.x-old.x)/W*60;h.grab.ay+=(t.y-old.y)/H*40;}
+  h.id=null;return;
+ }
+ h.grab=null;
+ const l=rect(P.list,W,H);
+ // swipe: finger moving up or down on the list scrolls it
+ if(old&&inside(t,l)&&Math.abs(t.y-old.y)>6){
+  const max=Math.max(0,LIST.length/3.3-1);
+  scroll=Math.min(max,Math.max(0,scroll-(t.y-old.y)/l.h));
+  h.id=null;return;
+ }
+ const b=buttons(W,H).find(b=>inside(t,b));
+ const id=b?b.id:null;
+ if(id!==h.id){h.id=id;h.since=Date.now();h.done=false;}
+ else if(b&&!h.done&&Date.now()-h.since>=HOLD){h.done=true;b.go();}
 }
 
-// ---------- landscape calculator with capsule keys ----------
-const keys = [
-  ['7', '8', '9', '/', 'AC'],
-  ['4', '5', '6', '*', 'DEL'],
-  ['1', '2', '3', '-', '%'],
-  ['0', '.', '+/-', '+', '=']
-];
-const COLS = 5, ROWS = 4;
-const keyLabel = { '/': '\u00f7', '*': '\u00d7', '-': '\u2212', 'DEL': '\u232b' };
-const opKeys = ['/', '*', '-', '+', 'AC', 'DEL', '%', '+/-'];
-
-let expr = '';
-let shown = '0';
-let lastPressed = '';
-let lastPressedAt = 0;
-
-function press(k) {
-  if (k === 'AC') { expr = ''; shown = '0'; return; }
-  if (k === 'DEL') { expr = expr.slice(0, -1); shown = expr || '0'; return; }
-  if (k === '+/-') {
-    if (expr.startsWith('-')) expr = expr.slice(1); else if (expr) expr = '-' + expr;
-    shown = expr || '0';
-    return;
-  }
-  if (k === '%') { expr += '/100'; shown = expr; return; }
-  if (k === '=') {
-    try {
-      if (/^[0-9+\-*/().\s]+$/.test(expr) && expr.length > 0) {
-        const v = Function('return (' + expr + ')')();
-        shown = String(Math.round(v * 1e8) / 1e8);
-        expr = shown;
-      }
-    } catch (e) { shown = 'Error'; expr = ''; }
-    return;
-  }
-  expr += k;
-  shown = expr;
+function draw(cv,res){
+ const g=cv.getContext('2d'),W=cv.width,H=cv.height;
+ g.drawImage(res.image,0,0,W,H);
+ for(const lm of res.multiHandLandmarks||[]){drawConnectors(g,lm,HAND_CONNECTIONS,{color:'#cfe8ff',lineWidth:2});}
+ g.textAlign='center';g.textBaseline='middle';
+ for(const n in P){const r=rect(P[n],W,H);glass(g,r.x,r.y,r.w,r.h,18);}
+ const c=rect(P.calc,W,H);
+ g.fillStyle='#fff';g.font=c.h*0.14+'px sans-serif';g.fillText(expr.slice(-16)||'0',c.x+c.w/2,c.y+c.h*0.13);
+ for(const b of buttons(W,H)){
+  glass(g,b.x,b.y,b.w,b.h,Math.min(b.h/2,20));
+  g.fillStyle='#fff';
+  if(b.img){
+   const iw=b.h*1.6;
+   if(b.img.complete&&b.img.naturalWidth)g.drawImage(b.img,b.x+4,b.y+4,Math.min(iw,b.w*0.5),b.h-8);
+   g.font=b.h*0.18+'px sans-serif';g.fillText(b.label,b.x+b.w*0.74,b.y+b.h/2,b.w*0.46);
+  }else{g.font=Math.min(b.h*0.45,22)+'px sans-serif';g.fillText(b.label,b.x+b.w/2,b.y+b.h/2,b.w-6);}
+  for(const h of hs)if(h.id===b.id&&!h.done){g.fillStyle='rgba(140,200,255,0.6)';g.fillRect(b.x,b.y+b.h-6,b.w*Math.min(1,(Date.now()-h.since)/HOLD),6);}
+ }
+ const k=rect(P.clock,W,H),cx=k.x+k.w/2,cy=k.y+k.h/2,rad=Math.min(k.w,k.h)*0.38,d=new Date();
+ g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(cx,cy,rad,0,7);g.stroke();
+ [[(d.getHours()%12+d.getMinutes()/60)/12,0.5,5],[d.getMinutes()/60,0.75,3],[d.getSeconds()/60,0.85,1]].forEach(a=>{const q=a[0]*Math.PI*2-Math.PI/2;g.lineWidth=a[2];g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+Math.cos(q)*rad*a[1],cy+Math.sin(q)*rad*a[1]);g.stroke();});
+ for(const h of hs)if(h.tip){g.fillStyle='#fff';g.beginPath();g.arc(h.tip.x,h.tip.y,9,0,7);g.fill();}
 }
 
-function calcGeom(R) {
-  const pad = R.h * 0.05;
-  const dispH = R.h * 0.24;
-  const gx = R.x + pad * 1.5;
-  const gy = R.y + pad + dispH + pad;
-  const gw = R.w - pad * 3;
-  const gh = R.h - dispH - pad * 3;
-  const bw = (gw - pad * (COLS - 1)) / COLS;
-  const bh = (gh - pad * (ROWS - 1)) / ROWS;
-  return { pad, dispH, gx, gy, bw, bh };
-}
-
-function hoverProgress(k) {
-  let best = 0;
-  for (const h of hs) {
-    if (h.hoverKey === k) best = Math.max(best, Math.min(1, (Date.now() - h.hoverStart) / HOLD_MS));
-  }
-  return best;
-}
-function isHovered(k) { return hs[0].hoverKey === k || hs[1].hoverKey === k; }
-
-function drawCalc(ctx, R) {
-  const G = calcGeom(R);
-  glassPanel(ctx, R.x, R.y, R.w, R.h, R.h * 0.14);
-
-  ctx.fillStyle = WHITE;
-  ctx.font = '300 ' + (G.dispH * 0.62) + 'px sans-serif';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(shown.slice(-14), R.x + R.w - G.pad * 2.5, R.y + G.pad + G.dispH / 2);
-
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const k = keys[r][c];
-      const kx = G.gx + c * (G.bw + G.pad);
-      const ky = G.gy + r * (G.bh + G.pad);
-      const hov = isHovered(k);
-      const just = lastPressed === k && Date.now() - lastPressedAt < 300;
-      const isOp = opKeys.indexOf(k) >= 0;
-
-      roundRect(ctx, kx, ky, G.bw, G.bh, G.bh * 0.5);
-      if (k === '=') ctx.fillStyle = 'rgba(140,200,255,0.85)';
-      else if (just) ctx.fillStyle = 'rgba(255,255,255,0.6)';
-      else ctx.fillStyle = isOp ? 'rgba(180,215,255,0.28)' : 'rgba(255,255,255,0.2)';
-      ctx.fill();
-      ctx.strokeStyle = hov ? GLOW : 'rgba(255,255,255,0.35)';
-      ctx.lineWidth = hov ? 3 : 1;
-      ctx.stroke();
-
-      ctx.fillStyle = (k === '=') ? '#0b2a4a' : (isOp ? ICE : WHITE);
-      ctx.font = '300 ' + (G.bh * 0.46) + 'px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(keyLabel[k] || k, kx + G.bw / 2, ky + G.bh / 2);
-
-      if (hov) {
-        const pr = hoverProgress(k);
-        ctx.strokeStyle = WHITE;
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(kx + G.bw / 2, ky + G.bh / 2, G.bh * 0.62, -Math.PI / 2, -Math.PI / 2 + pr * Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-  }
-}
-
-function keyAt(R, pt) {
-  const G = calcGeom(R);
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const kx = G.gx + c * (G.bw + G.pad);
-      const ky = G.gy + r * (G.bh + G.pad);
-      if (pt.x >= kx && pt.x <= kx + G.bw && pt.y >= ky && pt.y <= ky + G.bh) return keys[r][c];
-    }
-  }
-  return null;
-}
-
-// ---------- YouTube panel ----------
-// A real YouTube player sits in the page as a floating window. The canvas draws the glass frame
-// and the control buttons. The video itself is drawn by the browser, in one place only.
-const PLAYLIST = ['dQw4w9WgXcQ', 'jNQXAC9IVRw', 'aqz-KE-bpKQ'];
-let ytIndex = 0;
-let ytPlayer = null;
-let ytReady = false;
-
-function onYouTubeIframeAPIReady() {
-  ytPlayer = new YT.Player('ytPlayer', {
-    width: '100%',
-    height: '100%',
-    videoId: PLAYLIST[0],
-    playerVars: { playsinline: 1, controls: 0, rel: 0, modestbranding: 1 },
-    events: { onReady: () => { ytReady = true; } }
-  });
-}
-window.onYouTubeIframeAPIReady = onYouTubeIframeAPIReady;
-
-const ytButtons = ['PLAY', 'PAUSE', 'NEXT'];
+const hands=new Hands({locateFile:f=>'https://cdn.jsdelivr.net/npm/@mediapipe/hands/'+f});
+hands.setOptions({maxNumHands:2,modelComplexity:1,minDetectionConfidence:0.6,minTrackingConfidence:0.6});
+hands.onResults(res=>{
+ const W=L.clientWidth,H=L.clientHeight;
+ L.width=R.width=W;L.height=R.height=H;
+ const found=(res.multiHandLandmarks||[]).slice().sort((a,b)=>a[8].x-b[8].x);
+ hs.forEach((h,i)=>{const m=found[i];
+  if(!m){handle(h,null,false,W,H);return;}
+  const raw={x:m[8].x*W,y:m[8].y*H},o=h.tip;
+  const t=o?{x:o.x+(raw.x-o.x)*0.75,y:o.y+(raw.y-o.y)*0.75}:raw;
+  handle(h,t,Math.hypot(m[4].x-m[8].x,m[4].y-m[8].y)<0.05,W,H);
+ });
+ draw(L,res);if(vr)draw(R,res);
+ const v=rect(P.vid,W,H);
+ box.style.cssText='left:'+(v.x+6)+'px;top:'+(v.y+6)+'px;width:'+(v.w-12)+'px;height:'+(v.h*0.76)+'px';
+});
+new Camera($('in'),{onFrame:async()=>{await hands.send({image:$('in')});},width:640,height:480,facingMode:'environment'}).start();
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>LAY', 'PAUSE', 'NEXT'];
 
 function ytGeom(R) {
   const pad = R.h * 0.04;
